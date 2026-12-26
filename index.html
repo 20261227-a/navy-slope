@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Navy Slope - Phase 1</title>
+    <style>
+        /* 余白を消して画面いっぱいに3Dを描画する */
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0f172a; /* Navy系ダーク背景 */
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: white;
+        }
+        /* UI（スコアや操作説明）のスタイル */
+        #ui-layer {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            pointer-events: none; /* クリックをすり抜けさせる */
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        #score-board {
+            font-size: 24px;
+            font-weight: 800;
+            text-shadow: 0 0 10px rgba(0, 255, 255, 0.5);
+            color: #22d3ee; /* Cyan */
+        }
+        #instructions {
+            text-align: center;
+            font-size: 14px;
+            font-weight: bold;
+            color: #94a3b8;
+            margin-bottom: 20px;
+        }
+    </style>
+    <!-- Three.jsをCDNからモジュールとして読み込む -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <!-- UIレイヤー -->
+    <div id="ui-layer">
+        <div id="score-board">DISTANCE: <span id="score">0</span></div>
+        <div id="instructions">【操作方法】 ← → キー または A D キーで移動</div>
+    </div>
+
+    <!-- 3Dゲームのスクリプト -->
+    <script type="module">
+        import * as THREE from 'three';
+
+        // ==========================================
+        // 1. 基本設定（シーン、カメラ、レンダラー）
+        // ==========================================
+        const scene = new THREE.Scene();
+        // 背景色とフォグ（霧）を設定し、遠くが闇に溶け込む演出（Navyデザイン）
+        scene.background = new THREE.Color(0x0f172a);
+        scene.fog = new THREE.Fog(0x0f172a, 30, 150); 
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio); // スマホ等でも綺麗に表示
+        document.body.appendChild(renderer.domElement);
+
+        // ==========================================
+        // 2. ボールの生成（Cyanネオンワイヤーフレーム）
+        // ==========================================
+        const ballRadius = 1;
+        const ballGeometry = new THREE.SphereGeometry(ballRadius, 16, 16);
+        const ballMaterial = new THREE.MeshBasicMaterial({ 
+            color: 0x00ffff, // Cyan（水色）
+            wireframe: true 
+        });
+        const ball = new THREE.Mesh(ballGeometry, ballMaterial);
+        ball.position.set(0, ballRadius, 0); // 床の上に配置
+        scene.add(ball);
+
+        // ==========================================
+        // 3. 無限コースの生成（Indigoネオンワイヤー）
+        // ==========================================
+        const trackWidth = 14;
+        const segmentLength = 20;
+        const totalSegments = 15; // 常に15個のブロックを描画
+        const trackSegments = [];
+
+        // 床の見た目（三角形のポリゴン線を消し、四角いエッジだけを綺麗に抽出する）
+        const trackMaterial = new THREE.LineBasicMaterial({ color: 0x4f46e5 }); // Indigo（深青）
+        const baseGeo = new THREE.BoxGeometry(trackWidth, 2, segmentLength);
+        const edgesGeo = new THREE.EdgesGeometry(baseGeo);
+
+        for (let i = 0; i < totalSegments; i++) {
+            const segment = new THREE.LineSegments(edgesGeo, trackMaterial);
+            // 手前から奥（マイナスZ方向）に向かって並べる
+            segment.position.set(0, -1, -i * segmentLength);
+            scene.add(segment);
+            trackSegments.push(segment);
+        }
+
+        // ==========================================
+        // 4. カスタム物理演算 ＆ キー入力
+        // ==========================================
+        const keys = { left: false, right: false };
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+            if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+        });
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+            if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+        });
+
+        // パラメータ
+        let forwardSpeed = 0.6;   // 前に進む基本速度
+        let velocityX = 0;        // 左右の移動速度
+        const accelX = 0.04;      // 左右の加速度
+        const frictionX = 0.88;   // 左右の摩擦（滑りやすさ）
+        let distance = 0;         // スコア（走行距離）
+
+        const scoreElement = document.getElementById('score');
+
+        // ==========================================
+        // 5. ゲームループ（毎フレーム実行）
+        // ==========================================
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // --- ボールの前進 ---
+            ball.position.z -= forwardSpeed;
+            ball.rotation.x -= forwardSpeed / ballRadius; // 転がるアニメーション
+            distance += forwardSpeed;
+
+            // スコア更新（10進むごとに1点とするなど調整）
+            scoreElement.innerText = Math.floor(distance / 5); 
+
+            // --- ボールの左右移動（滑らかなカスタム物理演算） ---
+            if (keys.left) velocityX -= accelX;
+            if (keys.right) velocityX += accelX;
+            
+            velocityX *= frictionX; // 摩擦で減速させる
+            ball.position.x += velocityX;
+            ball.rotation.z -= velocityX / ballRadius; // 左右移動時の転がり
+
+            // コースアウト防止（壁にぶつかったら止まる）
+            const limitX = (trackWidth / 2) - ballRadius;
+            if (ball.position.x > limitX) {
+                ball.position.x = limitX;
+                velocityX = 0;
+            } else if (ball.position.x < -limitX) {
+                ball.position.x = -limitX;
+                velocityX = 0;
+            }
+
+            // --- オブジェクトプーリング（爆速無限生成） ---
+            // 最も手前にある床をチェックし、ボールより後ろに行ったら
+            const firstSegment = trackSegments[0];
+            if (ball.position.z < firstSegment.position.z - segmentLength) {
+                // 配列の先頭から取り出し、最後尾（奥）にワープさせる
+                const recycledSegment = trackSegments.shift();
+                const lastSegment = trackSegments[trackSegments.length - 1];
+                recycledSegment.position.z = lastSegment.position.z - segmentLength;
+                trackSegments.push(recycledSegment);
+            }
+
+            // --- カメラの追従（滑らかに後ろから追う） ---
+            camera.position.z = ball.position.z + 10; // ボールの少し後ろ
+            camera.position.y = ball.position.y + 5;  // ボールの少し上
+            // 左右は少しだけボールに追従させる（酔い防止）
+            camera.position.x = ball.position.x * 0.5; 
+            camera.lookAt(ball.position.x, ball.position.y, ball.position.z - 10);
+
+            // 描画実行
+            renderer.render(scene, camera);
+        }
+
+        // ウィンドウサイズ変更対応
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // ゲームスタート！
+        animate();
+    </script>
+</body>
+</html>
